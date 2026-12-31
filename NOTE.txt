@@ -1,0 +1,46 @@
+No, you don't need jextract. FFM works on its own: you can write the Linker.downcallHandle / FunctionDescriptor / MemoryLayout code by hand, and jextract only generates that same code. Your ffmc already
+  does it by hand (internal/Libc.java, Handles.java), and that approach works for rcl/rclc too.
+
+  What decides it is how many C structs your Java code has to lay out field by field. I compiled a small C program against the installed headers to get the actual sizes on this Mac:
+
+  ┌─────────────────────────────────────────────────────────┬───────┬─────────────────────────────┐
+  │                         Struct                          │ Bytes │        What's in it         │
+  ├─────────────────────────────────────────────────────────┼───────┼─────────────────────────────┤
+  │ rcl_publisher_t, rcl_subscription_t, rcl_init_options_t │ 8     │ just an impl pointer        │
+  ├─────────────────────────────────────────────────────────┼───────┼─────────────────────────────┤
+  │ rcl_node_t                                              │ 16    │ two pointers                │
+  ├─────────────────────────────────────────────────────────┼───────┼─────────────────────────────┤
+  │ rcl_context_t                                           │ 24    │ pointers                    │
+  ├─────────────────────────────────────────────────────────┼───────┼─────────────────────────────┤
+  │ rcl_allocator_t                                         │ 40    │ function pointers and state │
+  ├─────────────────────────────────────────────────────────┼───────┼─────────────────────────────┤
+  │ rmw_qos_profile_t                                       │ 88    │ enums, durations, bools     │
+  ├─────────────────────────────────────────────────────────┼───────┼─────────────────────────────┤
+  │ rcl_node_options_t / rcl_publisher_options_t            │ 152   │ allocator plus QoS, nested  │
+  ├─────────────────────────────────────────────────────────┼───────┼─────────────────────────────┤
+  │ rcl_subscription_options_t                              │ 168   │ nested                      │
+  ├─────────────────────────────────────────────────────────┼───────┼─────────────────────────────┤
+  │ rclc_support_t                                          │ 112   │ nested                      │
+  ├─────────────────────────────────────────────────────────┼───────┼─────────────────────────────┤
+  │ rclc_executor_t                                         │ 264   │ nested, internal fields     │
+  ├─────────────────────────────────────────────────────────┼───────┼─────────────────────────────┤
+  │ rclc_executor_handle_t                                  │ 96    │ unions, function pointers   │
+  └─────────────────────────────────────────────────────────┴───────┴─────────────────────────────┘
+
+  Easy by hand: the handle structs (8–24 bytes). You only allocate them, zero them and pass their address. The function signatures are simple too: pointers, rcl_ret_t (int32), size_t and int64_t
+  nanoseconds.
+
+  Painful by hand:
+  - The options structs and the QoS profile: if you read or set fields such as QoS depth, reliability or the allocator, each nested layout has to match C exactly, including padding.
+  - The rclc executor: you only need its size and alignment, but those change whenever rclc adds a field.
+  - Message structs: one per message type, so writing them by hand doesn't scale. That problem doesn't depend on jextract either; introspection or your own generator handles it.
+
+  There's also a middle option that avoids both jextract and hand-copied layouts: a small C shim library (about 50 lines). It exports rclj_sizeof_executor(), plus setters such as
+  rclj_pub_options_set_qos_depth(opts, n), so Java only ever sees opaque pointers. This is common practice, but you would then ship and build a native library.
+
+  Recommendation:
+  - Write by hand, the ffmc way, the ~40–60 rcl/rclc functions you use, treating every struct as opaque.
+  - Use jextract offline (not in the build), or a sizeof test in C like the one I just ran, to check sizes and the few layouts you do touch. Then pin those in tests, so a layout drift in rcl fails the
+    build.
+
+  That keeps your jextract-maven-plugin optional rather than a dependency.

@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # every platform pixi.lock resolves; each checks the measured struct layouts, then runs the tests against rcl
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.8.10
+        with:
+          cache: true
+          locked: true
+      # layout.sh needs bash and a cc on PATH, which the Windows runner lacks
+      - name: Check struct layouts against the installed headers
+        if: runner.os != 'Windows'
+        run: pixi run layout --check
+      - name: Test
+        run: pixi run test

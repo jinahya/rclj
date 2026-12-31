@@ -1,0 +1,41 @@
+# Native environment for building and testing rclj.
+#
+# rclj calls the ROS 2 C libraries (rcl, rmw, ...) through the FFM API; this file pins prebuilt binaries of them,
+# from RoboStack, together with the JDK and Maven, so every platform gets the same versions.
+#
+#   pixi install          # installs into .pixi/ (done implicitly by pixi run)
+#   pixi run test         # mvn verify, with the ROS environment activated
+#   pixi shell            # a shell with the same environment
+#   pixi run layout       # measure rcl struct layouts (add --write to store them for the tests)
+#
+# https://pixi.sh, https://robostack.github.io
+
+[workspace]
+name = "rclj"
+channels = ["robostack-lyrical", "conda-forge"]
+# RoboStack's Lyrical builds need macOS 14 or newer
+platforms = [{ name = "osx-arm64-14", subdir = "osx-arm64", macos = "14.0" }, "linux-64", "linux-aarch64", "win-64"]
+
+[dependencies]
+# ROS 2 Lyrical Luth (LTS, until 2031)
+ros-lyrical-rcl = "*"
+ros-lyrical-rmw-cyclonedds-cpp = "*"
+ros-lyrical-std-msgs = "*"
+# Java toolchain
+openjdk = "25.*"
+maven = "*"
+
+[activation.env]
+# conda's openjdk sets JAVA_HOME (which Maven uses) but keeps java off PATH
+PATH = "$JAVA_HOME/bin:$PATH"
+RMW_IMPLEMENTATION = "rmw_cyclonedds_cpp"
+# keep tests on this machine and away from other nodes
+ROS_AUTOMATIC_DISCOVERY_RANGE = "LOCALHOST"
+# fail, rather than skip, the tests that need rcl if it does not load here
+RCLJ_REQUIRE_ROS = "true"
+
+[tasks]
+build = "mvn -B package -DskipTests"
+test = "mvn -B verify"
+# measure rcl struct layouts against the installed headers (see src/test/c/layout.c); needs cc
+layout = "bash src/test/c/layout.sh"
